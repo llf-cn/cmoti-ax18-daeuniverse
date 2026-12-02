@@ -52,7 +52,10 @@ env:
 jobs:
   core:
     name: ${{ inputs.WRT_SOURCE }}
-    runs-on: ubuntu-latest
+    # 固定 24.04（noble）：immortalwrt 的 init_build_environment.sh 只认
+    # focal/jammy/noble/bookworm/trixie 这几个 codename，而 ubuntu-latest 在
+    # 2026-12 已滚到 26.04，会直接报 "Unsupported OS, use Ubuntu 20.04 instead."
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout Projects
         uses: actions/checkout@v4
