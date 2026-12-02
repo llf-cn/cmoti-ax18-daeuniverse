@@ -41,6 +41,25 @@ overlay 里的旧 OpenClash / Tailscale 残留。
 - `Scripts/Handles.sh`：剔除 ath11k / wpad / 存储类默认包
 - 触发：Actions → QCA-ALL → Run workflow，`TEST=true` 只出配置，`false` 出固件
 
+## 构建记录
+
+| 项 | 值 |
+|---|---|
+| 首次成功构建 | run `46898771356`，耗时 2h38m51s |
+| 产物 | `sysupgrade.bin` 31.76 MiB / `factory.ubi` 33.12 MiB |
+| 包数量 | 237 |
+| honk | `2026.12.01~8b0687b-r1` |
+| luci-app-daeuniverse | `2.0.0-r4` |
+| 内核 | 6.18.55-r1（`kmod-veth` / `kmod-nft-queue` / `kmod-sched-bpf` 同版本对齐） |
+
+构建期有两条告警，均为预期内：
+
+- `Makefile 'package/honk/Makefile' has a dependency on 'vmlinux-btf', which does not exist`
+  —— feeds 解析阶段 `.config` 尚未合并，`vmlinux-btf` 虚拟包还未由 kernel 声明。
+  最终 manifest 中无 `vmlinux-btf` 包，说明走的是 `CONFIG_HONK_USE_KERNEL_BTF=y`
+  路径（运行时读 `/sys/kernel/btf/vmlinux`），符合预期
+- `Node.js 20 is deprecated` —— 上游 action 版本问题，不影响产物
+
 ## 已知限制
 
 - honk 上游处于 0.1.0-beta 阶段，不建议作为生产环境的关键依赖
