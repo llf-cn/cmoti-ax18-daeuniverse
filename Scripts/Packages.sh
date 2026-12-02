@@ -56,32 +56,78 @@ UPDATE_PACKAGE() {
 # rm -f ./luci-app-tailscale/root/etc/config/tailscale
 # rm -f ./luci-app-tailscale/root/etc/init.d/tailscale
 
-# honk + luci-app-honk
+# honk + luci-app-daeuniverse
 #
 # 上游 daeuniverse/honk 只发预编译二进制，没有 OpenWrt 配方；这里用 QiuSimons 维护的
-# 包集合（含 LuCI 界面与 doona 面板静态资源），仓库根下就是 honk/ 与 luci-app-honk/
-# 两个包目录，clone 后分别拷到 package 树根。
+# 包集合（honk 核心 + luci-app-daeuniverse 界面），跟随 master 最新版。
 #
-# 相比自己写的最小包，这份配方补齐了这些点：
-#   - 变体用 -stock-native-api（11.2 MB）而非 -stock-full（13.6 MB）：doona 前端由
-#     luci-app-honk 装在 /etc/honk/doona/，内核只需 native API，不必内嵌一份
-#   - 依赖里有 kmod-sched-bpf、ip-full、v2ray-geoip/geosite
-#   - init 脚本用 procd netdev 预建 dae0/dae0peer 这对 veth，并设
-#     DAE_LOCATION_ASSET=/usr/share/v2ray，geo 数据不用运行时联网下载
-#   - 配置拆成 config.d/{node,route,dns,api}.dae，LuCI 按模块编辑
+# 要处理两个点，否则在 CI 上一定编不过：
+#
+# 1) 上游 honk/Makefile 会调 build_honk_core.sh，用 cargo + zig + bpf-linker 从源码编
+#    Rust。runner 上没有这套工具链。好在脚本带 --if-needed：只要 files/honk-core.bin
+#    存在、且没有同名 .stamp 文件，它就把该文件当作 prebuilt 直接 exit 0。所以这里
+#    从官方 release 下一个 aarch64 musl 二进制塞进去，完全不碰 Rust 工具链。
+#
+# 2) 脚本的 case 只认 x86_64 / aarch64 / aarch64_generic /
+#    aarch64-unknown-linux-musl，而本 target 的 $(ARCH) 是 aarch64_cortex-a53，
+#    会直接报 "unsupported arch" 退出。故把 Makefile 里的 $(ARCH) 改成 aarch64。
+#
+# 变体选 native-api（约 11 MB）：LuCI 的 doona / zashboard 两个面板都走 native_api
+# （见 /etc/daeuniverse/honk/config.d/api.dae），不需要 clash-api 多出的那 4 MB。
+HONK_RELEASE_TAG="v0.1.0-beta.7"
+HONK_CORE_ASSET="honk-core-${HONK_RELEASE_TAG}-aarch64-unknown-linux-musl-native-api.tar.gz"
+HONK_CORE_URL="https://github.com/daeuniverse/honk/releases/download/${HONK_RELEASE_TAG}/${HONK_CORE_ASSET}"
+
 echo ""
 echo "Cloning: https://github.com/QiuSimons/luci-app-honk.git (branch: master)"
-if git clone --depth=1 --single-branch --branch master \
-	https://github.com/QiuSimons/luci-app-honk.git honk-src; then
-	rm -rf ./honk ./luci-app-honk
-	cp -rf ./honk-src/honk ./honk
+# 这个仓库是构建的关键依赖，拉不到就必须让流水线失败。不要用 "|| echo WARNING" 兜底：
+# 那会产出一个"编译成功但没有 honk"的固件，刷完才发现。
+git clone --depth=1 --single-branch --branch master \
+	https://github.com/QiuSimons/luci-app-honk.git honk-src
+echo "Upstream commit: $(git -C ./honk-src log -1 --format='%h %ci %s')"
+
+# 1. 拷包目录。新版是 honk/ + luci-app-daeuniverse/，旧版是 honk/ + luci-app-honk/
+rm -rf ./honk ./luci-app-daeuniverse ./luci-app-honk
+cp -rf ./honk-src/honk ./honk
+if [ -d ./honk-src/luci-app-daeuniverse ]; then
+	cp -rf ./honk-src/luci-app-daeuniverse ./luci-app-daeuniverse
+	LUCI_PKG=luci-app-daeuniverse
+elif [ -d ./honk-src/luci-app-honk ]; then
 	cp -rf ./honk-src/luci-app-honk ./luci-app-honk
-	rm -rf ./honk-src
-	echo "Copied packages: honk, luci-app-honk"
+	LUCI_PKG=luci-app-honk
 else
-	rm -rf ./honk-src
-	echo "WARNING: Failed to clone luci-app-honk, honk will NOT be built!"
+	echo "ERROR: 上游既没有 luci-app-daeuniverse 也没有 luci-app-honk，仓库结构可能又变了"
+	exit 1
 fi
+rm -rf ./honk-src
+echo "Copied packages: honk, $LUCI_PKG"
+
+# 2. 预置 honk-core 二进制，绕开 Rust 工具链
+mkdir -p ./honk/files
+echo "Downloading: $HONK_CORE_URL"
+curl -fsSL --retry 3 --retry-delay 3 -o /tmp/honk-core.tar.gz "$HONK_CORE_URL"
+mkdir -p /tmp/honk-core-x
+tar -xzf /tmp/honk-core.tar.gz -C /tmp/honk-core-x
+HONK_BIN=$(find /tmp/honk-core-x -maxdepth 2 -type f -name honk-core | head -n 1)
+[ -n "$HONK_BIN" ] || { echo "ERROR: tar 包里找不到 honk-core"; exit 1; }
+cp -f "$HONK_BIN" ./honk/files/honk-core.bin
+chmod +x ./honk/files/honk-core.bin
+rm -rf /tmp/honk-core.tar.gz /tmp/honk-core-x
+HONK_SHA=$( (sha256sum ./honk/files/honk-core.bin 2>/dev/null || shasum -a 256 ./honk/files/honk-core.bin) | cut -d' ' -f1)
+echo "honk-core: $(ls -lh ./honk/files/honk-core.bin | awk '{print $5}') sha256=${HONK_SHA}"
+
+# 3. $(ARCH)=aarch64_cortex-a53 不在 build_honk_core.sh 的白名单里，改成 aarch64。
+#    上游一旦改写法，这里会明确失败而不是静默降级。
+grep -q 'build_honk_core.sh" --if-needed "$(ARCH)"' ./honk/Makefile || {
+	echo "ERROR: honk/Makefile 的 Build/Compile 结构已变，请人工核对"
+	exit 1
+}
+sed -i 's|--if-needed "$(ARCH)"|--if-needed aarch64|' ./honk/Makefile
+grep -q -- '--if-needed aarch64' ./honk/Makefile || {
+	echo "ERROR: sed 未生效，honk/Makefile 未做替换"
+	exit 1
+}
+echo "Patched honk/Makefile: --if-needed aarch64"
 
 # 以下插件当前配置均未启用（CONFIG_PACKAGE_*=n），克隆它们只是白费构建时间，
 # 其中 vnt 的仓库已删除，每次构建还会刷一条 "Failed to clone" 警告。故整段移除。
