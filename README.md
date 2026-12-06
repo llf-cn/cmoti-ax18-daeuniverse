@@ -28,7 +28,7 @@ cmiot-ax18 自用固件 —— honk 版
 
 ### 空间账
 
-honk-core 解压后约 24 MB，压缩进 squashfs 后约 11 MB。rom 卷会因此变大，
+honk-core 是 27 MB 的静态链接二进制，压缩进 squashfs 后占约 11 MB。rom 卷会因此变大，
 rootfs_data（overlay）相应变小，属正常现象。刷机时用 `sysupgrade -n` 可连带清掉
 overlay 里的旧 OpenClash / Tailscale 残留。
 
@@ -39,13 +39,36 @@ overlay 里的旧 OpenClash / Tailscale 残留。
   cargo/zig 从源码编 Rust，CI 上没有这套工具链，故这里预置官方 release 的
   aarch64 二进制（`honk/files/honk-core.bin`），让 `--if-needed` 走 prebuilt 分支
 - `Scripts/Handles.sh`：剔除 ath11k / wpad / 存储类默认包
+- `Scripts/Verify-eBPF.sh`：编译后自检，见下节
 - 触发：Actions → QCA-ALL → Run workflow，`TEST=true` 只出配置，`false` 出固件
+
+## eBPF 能力自检
+
+`Scripts/Verify-eBPF.sh` 必须排在 `Package Firmware` **之前**——那一步的 `make clean`
+会清空 `build_dir`，错过就无法补做。它校验的是编译产物而非配置项，因为「配置里写了」
+不等于「产物里有」：`DEBUG_INFO_REDUCED` 为 `y` 时会静默压制 BTF 生成。
+
+最近一次结果（run `47604713057`，0 阻断 26 通过）：
+
+| 检查项 | 结果 |
+|---|---|
+| 内核配置 | `BPF_SYSCALL` / `CGROUP_BPF` / `NET_XGRESS` / `DEBUG_INFO_BTF` 均为 `y` |
+| | `VETH=m` 且 `NETKIT=y`——`dae0` link pair 两条路都通 |
+| | `DEBUG_INFO_REDUCED` 未设置 |
+| `vmlinux` | `.BTF` 段 3,851,255 字节 |
+| `arch/arm64/boot/Image` | 含 BTF magic，`ver=1 hdr_len=24`（offset 13,893,632） |
+| 内核模块 | 914 个 `.ko` 抽样 10 个，全部带 `.BTF` |
+| `honk-core.bin` | aarch64、**静态链接**、27M，无运行时 so 依赖 |
+
+`Image` 那一行是最硬的证据：真正进固件的是这个 raw binary，`vmlinux` 有 `.BTF`
+不代表 `Image` 里有，所以直接搜 BTF 头 magic `0xeb9f` 才算数。
 
 ## 构建记录
 
 | 项 | 值 |
 |---|---|
-| 首次成功构建 | run `46898771356`，耗时 2h38m51s |
+| 首次成功构建 | run `46898771356`，冷缓存 2h38m51s |
+| 缓存命中重建 | run `47604713057`，31m21s |
 | 产物 | `sysupgrade.bin` 31.76 MiB / `factory.ubi` 33.12 MiB |
 | 包数量 | 237 |
 | honk | `2026.12.01~8b0687b-r1` |

@@ -130,6 +130,7 @@ if ! command -v objdump >/dev/null 2>&1; then
 	wr "objdump 不可用，跳过 BTF 段检查"
 else
 	BTF_HEX=$(objdump -h "$VMLINUX" 2>/dev/null | awk '$2==".BTF"{print $3; exit}')
+	BTF_OFF=$(objdump -h "$VMLINUX" 2>/dev/null | awk '$2==".BTF"{print $6; exit}')
 	if [ -n "$BTF_HEX" ]; then
 		BTF_SIZE=$((16#$BTF_HEX))
 		if [ "$BTF_SIZE" -gt 1048576 ]; then
@@ -137,13 +138,23 @@ else
 		else
 			wr ".BTF 段存在但仅 $BTF_SIZE 字节，疑似不完整"
 		fi
-		# 校验 magic（小端 0xeb9f），确认不是空壳段
-		MAGIC=$(readelf -x .BTF "$VMLINUX" 2>/dev/null | awk '/0x0/{print $2; exit}')
-		case "$MAGIC" in
-			9feb*) ok ".BTF magic 校验通过（${MAGIC}）" ;;
-			'')    wr ".BTF magic 读取失败" ;;
-			*)     ng ".BTF magic 异常（${MAGIC}），BTF 数据可能损坏" ;;
-		esac
+		# 校验 magic：按 section offset 直读 4 字节。
+		# 不要用 readelf -x / objdump -s —— 它们会 dump 整个 section（数 MB），
+		# 管道提前关闭时 SIGPIPE 会导致读不到内容而误报。
+		if [ -n "$BTF_OFF" ] && command -v python3 >/dev/null 2>&1; then
+			MAGIC=$(python3 -c "
+import sys
+off = int(sys.argv[1], 16)
+with open(sys.argv[2], 'rb') as f:
+    f.seek(off)
+    print(f.read(4).hex())
+" "$BTF_OFF" "$VMLINUX" 2>/dev/null)
+			case "$MAGIC" in
+				9feb0100) ok ".BTF magic 校验通过（${MAGIC}）" ;;
+				'')       wr ".BTF magic 读取失败" ;;
+				*)        ng ".BTF magic 异常（${MAGIC}），BTF 数据可能损坏" ;;
+			esac
+		fi
 	else
 		ng "vmlinux 无 .BTF 段 → 刷机后 /sys/kernel/btf/vmlinux 不存在，honk 无法启动"
 	fi
@@ -192,8 +203,10 @@ else
 	SYMS=$(mktemp)
 	nm "$VMLINUX" 2>/dev/null | awk 'NF>=3{print $NF}' | sort -u > "$SYMS"
 	log "符号总数：$(wc -l < "$SYMS")"
-	for s in bpf_link_create tcx_link bpf_trampoline_link_prog \
-	         cgroup_bpf_prog_attach bpf_get_socket_cookie netkit_create; do
+	# 只列全局符号。bpf_link_create / tcx_link / netkit_create 这类是
+	# static 或不存在同名函数，查不到属正常，故不放进来制造噪音。
+	for s in __bpf_prog_run bpf_prog_select_runtime bpf_trampoline_link_prog \
+	         cgroup_bpf_prog_attach bpf_get_socket_cookie; do
 		if grep -qE "^${s}(@@?[A-Za-z_0-9.]+)?$" "$SYMS"; then
 			ok "$s"
 		else
