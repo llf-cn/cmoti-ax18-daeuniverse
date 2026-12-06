@@ -39,22 +39,40 @@ log ""
 
 # ------------------------------------------------------------------
 # 0. 定位内核产物
+#
+# 注意：build_dir/target-*/linux-<board>/ 下也有一个 vmlinux，但那是
+# strip 后用于打包的副本 —— 无 .BTF、无 .config、无符号表。真正的内核
+# 构建树在同级的 linux-<version>/ 里。必须用 .config 来定位，不能靠
+# 文件名 find，否则会误判。
 # ------------------------------------------------------------------
-VMLINUX=$(find build_dir -type f -name vmlinux -size +5M 2>/dev/null | head -n 1)
+KCONF=$(find build_dir -maxdepth 6 -type f -path '*/linux-[0-9]*/.config' 2>/dev/null | head -n 1)
 
-if [ -z "$VMLINUX" ]; then
-	log "!! build_dir 中找不到 vmlinux，无法验证（可能被缓存清理或未编译）"
-	log ""
-	log "结论：SKIPPED（不阻断）"
-	exit 0
+if [ -n "$KCONF" ]; then
+	KDIR=$(dirname "$KCONF")
+else
+	# 兜底：内核树被清理时，退回 strip 后的副本（此时只能验部分项）
+	VMLINUX=$(find build_dir -type f -name vmlinux -size +5M 2>/dev/null | head -n 1)
+	if [ -z "$VMLINUX" ]; then
+		log "!! build_dir 中找不到内核产物，无法验证（可能被缓存清理或未编译）"
+		log ""
+		log "结论：SKIPPED（不阻断）"
+		exit 0
+	fi
+	KDIR=$(dirname "$VMLINUX")
+	KCONF="$KDIR/.config"
 fi
 
-KDIR=$(dirname "$VMLINUX")
 KVER=$(basename "$KDIR")
-KCONF="$KDIR/.config"
+VMLINUX="$KDIR/vmlinux"
+VMLINUX_STRIPPED="$(dirname "$KDIR")/vmlinux"
+
+if [ ! -f "$VMLINUX" ]; then
+	wr "内核树中无 vmlinux：${VMLINUX}（改用 strip 副本，BTF 项不可信）"
+	VMLINUX="$VMLINUX_STRIPPED"
+fi
 
 log "内核版本：$KVER"
-log "vmlinux ：${VMLINUX}（$(du -h "$VMLINUX" | cut -f1)）"
+log "vmlinux ：${VMLINUX}（$(du -h "$VMLINUX" 2>/dev/null | cut -f1)）"
 log ""
 
 # ------------------------------------------------------------------
@@ -122,13 +140,43 @@ else
 		# 校验 magic（小端 0xeb9f），确认不是空壳段
 		MAGIC=$(readelf -x .BTF "$VMLINUX" 2>/dev/null | awk '/0x0/{print $2; exit}')
 		case "$MAGIC" in
-			9feb*) ok ".BTF magic 校验通过（$MAGIC）" ;;
+			9feb*) ok ".BTF magic 校验通过（${MAGIC}）" ;;
 			'')    wr ".BTF magic 读取失败" ;;
-			*)     ng ".BTF magic 异常（$MAGIC），BTF 数据可能损坏" ;;
+			*)     ng ".BTF magic 异常（${MAGIC}），BTF 数据可能损坏" ;;
 		esac
 	else
 		ng "vmlinux 无 .BTF 段 → 刷机后 /sys/kernel/btf/vmlinux 不存在，honk 无法启动"
 	fi
+fi
+
+# 最终打进固件的是 arch/arm64/boot/Image（raw binary，无 section header），
+# 直接搜 BTF 头 magic 0xeb9f，确认 BTF 真的被 link 进了镜像
+KIMAGE="$KDIR/arch/arm64/boot/Image"
+if [ -f "$KIMAGE" ] && command -v python3 >/dev/null 2>&1; then
+	BTF_HIT=$(python3 - "$KIMAGE" <<'PY'
+import sys
+try:
+    d = open(sys.argv[1], 'rb').read()
+except Exception as e:
+    print("error:%s" % e); raise SystemExit
+idx = d.find(b'\x9f\xeb\x01\x00')
+if idx < 0:
+    print("none")
+else:
+    # struct btf_header: u16 magic; u8 version; u8 flags; u32 hdr_len; ...
+    hdr = d[idx:idx + 24]
+    ver = hdr[2]
+    hlen = int.from_bytes(hdr[4:8], 'little')
+    print("found@%d ver=%d hdr_len=%d" % (idx, ver, hlen))
+PY
+)
+	case "$BTF_HIT" in
+		none)     ng "内核 Image 中搜不到 BTF magic —— 最终镜像不含 BTF" ;;
+		found@*)  ok "内核 Image 含 BTF（${BTF_HIT}）" ;;
+		*)        wr "内核 Image BTF 检测异常：$BTF_HIT" ;;
+	esac
+else
+	log "（未找到 arch/arm64/boot/Image 或 python3，跳过镜像级检查）"
 fi
 
 log ""
@@ -177,7 +225,7 @@ else
 	if [ "$KO_CHK" -gt 0 ] && [ "$KO_BTF" -eq "$KO_CHK" ]; then
 		ok "模块 BTF 完整"
 	elif [ "$KO_BTF" -gt 0 ]; then
-		wr "部分模块缺 .BTF（$KO_BTF/$KO_CHK）"
+		wr "部分模块缺 .BTF（$KO_BTF/${KO_CHK}）"
 	else
 		wr "模块均无 .BTF（honk 若只用 vmlinux BTF 则不影响）"
 	fi
