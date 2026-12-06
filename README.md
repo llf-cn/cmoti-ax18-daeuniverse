@@ -23,7 +23,8 @@ cmiot-ax18 自用固件 —— honk 版
 
 1. LuCI → 服务 → DAE Universe → 节点页，把 `node.dae` 里的订阅地址换成自己的
 2. 全局页确认 `lan_interface` 是 `br-lan`
-3. 面板页下载 doona 或 zashboard（面板静态文件是运行时下载的，固件里不含）
+3. 面板默认用内置的 doona（`/etc/daeuniverse/doona/`，UCI `dashboard='doona'`）。
+   若换 zashboard，需在面板页下载，那一个是运行时拉取的，固件里不含
 4. 最后启用服务，回节点页选节点
 
 ### 空间账

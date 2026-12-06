@@ -87,3 +87,45 @@ else
 	ls -d ../target/linux/*/ 2>/dev/null | head -5
 fi
 
+# ---------------------------------------------------------------
+# 剔除 ipq60xx subtarget 强制带入的 wifi 固件
+#
+# ipq60xx/target.mk 第 3 行：
+#   DEFAULT_PACKAGES += ath11k-firmware-ipq6018-ddwrt kmod-nss-wifi-drv
+# 这是 subtarget 级默认包，上一段改 qualcommax/Makefile 覆盖不到，所以在
+# Config 里写 "is not set" 也压不住 —— 实测 manifest 里它一直在。
+#
+# 本固件是 no-wifi：kmod-ath11k / -ahb / -pci 已在上一段剔除，wpad 未装，
+# ipq-wifi-cmiot_ax18 也没进包列表，这份 DD-WRT 版 wifi 固件没有任何驱动
+# 会加载它，纯占数 MB 空间。
+#
+# kmod-nss-wifi-drv 不动：它已成因 Config 关闭而未编入，且 NSS 组件之间
+# 存在隐式依赖，没必要冒这个险。
+# ---------------------------------------------------------------
+TMK_SUB=""
+for CAND in "../target/linux/qualcommax/ipq60xx/target.mk" "./target/linux/qualcommax/ipq60xx/target.mk"; do
+	if [ -f "$CAND" ]; then
+		TMK_SUB="$CAND"
+		break
+	fi
+done
+
+if [ -n "$TMK_SUB" ]; then
+	echo "Trimming wifi firmware in: $TMK_SUB"
+	if grep -q 'ath11k-firmware-ipq6018-ddwrt' "$TMK_SUB"; then
+		sed -i 's/\bath11k-firmware-ipq6018-ddwrt\b//g' "$TMK_SUB"
+		if grep -q 'ath11k-firmware-ipq6018-ddwrt' "$TMK_SUB"; then
+			echo "ERROR: ath11k-firmware-ipq6018-ddwrt 未能从 target.mk 剔除"
+			exit 1
+		fi
+		echo "ath11k-firmware-ipq6018-ddwrt removed from DEFAULT_PACKAGES"
+		sed -n '/DEFAULT_PACKAGES +=/p' "$TMK_SUB"
+	else
+		echo "WARNING: target.mk 中未见 ath11k-firmware-ipq6018-ddwrt（上游可能已改写法）"
+		sed -n '/DEFAULT_PACKAGES +=/p' "$TMK_SUB"
+	fi
+else
+	echo "WARNING: ipq60xx/target.mk not found, wifi firmware untouched!"
+	ls -d ../target/linux/qualcommax/*/ 2>/dev/null | head -5
+fi
+
