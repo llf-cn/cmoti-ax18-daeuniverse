@@ -168,6 +168,16 @@ jobs:
           cd ./wrt/
           make -j$(nproc) || make -j1 V=s
 
+      # 必须在 Package Firmware 之前：那一步的 make clean 会清掉 build_dir
+      - name: Verify eBPF Capability
+        if: ${{ env.WRT_TEST != 'true' }}
+        continue-on-error: true
+        run: |
+          cd ./wrt/
+          bash "$GITHUB_WORKSPACE/Scripts/Verify-eBPF.sh" || true
+          SUMMARY=$(cat ./upload/eBPF-Report-*.txt 2>/dev/null | grep -E '通过 [0-9]+|结论' | sed 's/^ *//' | tr '\n' ' ')
+          echo "EBPF_SUMMARY=${SUMMARY:-报告未生成}" >> $GITHUB_ENV
+
       - name: Machine Information
         run: |
           cd ./wrt/
@@ -215,3 +225,4 @@ jobs:
             登录地址：${{ env.WRT_IP }}
             内核版本：${{ env.WRT_KVER }}
             插件列表：${{ env.WRT_LIST }}
+            eBPF 自检：${{ env.EBPF_SUMMARY }}
