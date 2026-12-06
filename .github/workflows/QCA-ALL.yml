@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 仅编译 AX18 honk 版（OpenClash 版在 cmoti-ax18-immortalwrt 仓库）
+        # 仅编译 AX18 honk 版（OpenClash 版在 cmoti-ax18-openclash 仓库）
         CONFIG: [IPQ60XX-AX18-HONK]
         SOURCE: [VIKINGYFY/immortalwrt]
         BRANCH: [main]

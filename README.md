@@ -4,7 +4,7 @@ cmiot-ax18 自用固件 —— honk 版
 
 2. 固件特征：精简，no wifi，支持 nss，透明代理用 honk（eBPF）
 
-3. 与 OpenClash 版的关系：<https://github.com/llf-cn/cmoti-ax18-immortalwrt> 是
+3. 与 OpenClash 版的关系：<https://github.com/llf-cn/cmoti-ax18-openclash> 是
    OpenClash + Tailscale 版；本仓是 honk 版。两仓配置各自独立，互不影响。
 
 ## 透明代理：honk
