@@ -14,7 +14,10 @@ CONFIG_TARGET_DEVICE_qualcommax_ipq60xx_DEVICE_cmiot_ax18=y
 # CONFIG_PACKAGE_kmod-ath11k-pci is not set
 
 # 关闭 WiFi 固件
+# 注意：ipq60xx/target.mk 的 DEFAULT_PACKAGES 带入的是 -ddwrt 后缀版本，
+# Config 里的 is not set 对 subtarget 默认包无效，真正剔除在 Scripts/Handles.sh
 # CONFIG_PACKAGE_ath11k-firmware-ipq6018 is not set
+# CONFIG_PACKAGE_ath11k-firmware-ipq6018-ddwrt is not set
 # CONFIG_PACKAGE_ath11k-firmware-qcn9074 is not set
 # CONFIG_PACKAGE_ipq-wifi-cmiot_ax18 is not set
 
