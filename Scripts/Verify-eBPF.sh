@@ -205,7 +205,9 @@ else
 	log "符号总数：$(wc -l < "$SYMS")"
 	# 只列全局符号。bpf_link_create / tcx_link / netkit_create 这类是
 	# static 或不存在同名函数，查不到属正常，故不放进来制造噪音。
-	for s in __bpf_prog_run bpf_prog_select_runtime bpf_trampoline_link_prog \
+	# __bpf_prog_run 同样排除：内核里实际是 ___bpf_prog_run（三下划线）且为
+	# static，而 bpf_prog_select_runtime 已足以证明 eBPF 运行时存在。
+	for s in bpf_prog_select_runtime bpf_trampoline_link_prog \
 	         cgroup_bpf_prog_attach bpf_get_socket_cookie; do
 		if grep -qE "^${s}(@@?[A-Za-z_0-9.]+)?$" "$SYMS"; then
 			ok "$s"

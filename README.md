@@ -49,7 +49,7 @@ overlay 里的旧 OpenClash / Tailscale 残留。
 会清空 `build_dir`，错过就无法补做。它校验的是编译产物而非配置项，因为「配置里写了」
 不等于「产物里有」：`DEBUG_INFO_REDUCED` 为 `y` 时会静默压制 BTF 生成。
 
-最近一次结果（run `47604713057`，0 阻断 26 通过）：
+最近一次结果（run `47611658372`，0 阻断 28 通过）：
 
 | 检查项 | 结果 |
 |---|---|
@@ -70,8 +70,9 @@ overlay 里的旧 OpenClash / Tailscale 残留。
 |---|---|
 | 首次成功构建 | run `46898771356`，冷缓存 2h38m51s |
 | 缓存命中重建 | run `47604713057`，31m21s |
-| 产物 | `sysupgrade.bin` 31.76 MiB / `factory.ubi` 33.12 MiB |
-| 包数量 | 237 |
+| 剔 wifi 固件后 | run `47611658372`，34m29s |
+| 产物 | `sysupgrade.bin` 29.78 MiB / `factory.ubi` 31.12 MiB |
+| 包数量 | 236 |
 | honk | `2026.12.01~8b0687b-r1` |
 | luci-app-daeuniverse | `2.0.0-r4` |
 | 内核 | 6.18.55-r1（`kmod-veth` / `kmod-nft-queue` / `kmod-sched-bpf` 同版本对齐） |
@@ -83,6 +84,22 @@ overlay 里的旧 OpenClash / Tailscale 残留。
   最终 manifest 中无 `vmlinux-btf` 包，说明走的是 `CONFIG_HONK_USE_KERNEL_BTF=y`
   路径（运行时读 `/sys/kernel/btf/vmlinux`），符合预期
 - `Node.js 20 is deprecated` —— 上游 action 版本问题，不影响产物
+
+## 空间优化记录
+
+从 `ipq60xx/target.mk` 的 `DEFAULT_PACKAGES` 里剔掉了
+`ath11k-firmware-ipq6018-ddwrt`（DD-WRT 版 wifi 固件）。这是 subtarget 级
+默认包，`Handles.sh` 原先只清 `qualcommax/Makefile`，覆盖不到；在 `Config` 里
+写 `is not set` 也压不住，因为 subtarget 默认值与 `+pkg` 依赖会盖过用户配置。
+
+| 项 | 剔除前 | 剔除后 |
+|---|---|---|
+| 包数量 | 237 | 236 |
+| `sysupgrade.bin` | 31.76 MiB | 29.78 MiB |
+| `factory.ubi` | 33.12 MiB | 31.12 MiB |
+
+省下 1.98 MiB。固件包本身经 squashfs 压缩后增益有限，比预估的 4~6 MB 小，
+但包列表干净了：`ath11k` / `wifi` 相关条目归零。
 
 ## 已知限制
 
