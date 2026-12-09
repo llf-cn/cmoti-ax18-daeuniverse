@@ -92,13 +92,17 @@ print(e["shasum"])
 	ZIG_SHA=$(printf '%s\n' "$ZIG_META" | sed -n '2p')
 	[ -n "$ZIG_URL" ] || fail "解析 zig $ZIG_VER 下载地址失败"
 	log "zig $ZIG_VER  ←  $ZIG_URL"
-	curl -fsSL --retry 3 --retry-delay 3 -o /tmp/zig.tar.xz "$ZIG_URL"
-	echo "$ZIG_SHA  /tmp/zig.tar.xz" | sha256sum -c - || fail "zig 压缩包 sha256 校验失败"
-	tar -xJf /tmp/zig.tar.xz -C /tmp
-	ZIG_BIN=$(find /tmp -maxdepth 2 -type f -name zig -path '*zig-linux*' | head -n 1)
+	# 解压到专用临时目录再找可执行文件。不要在图 /tmp 全局 find：runner 的
+	# /tmp 里有 systemd-private-* 等不可读目录，find 会因权限报错、配合
+	# set -e 直接把整个步骤打断。
+	ZIG_TMP=$(mktemp -d)
+	curl -fsSL --retry 3 --retry-delay 3 -o "$ZIG_TMP/zig.tar.xz" "$ZIG_URL"
+	echo "$ZIG_SHA  $ZIG_TMP/zig.tar.xz" | sha256sum -c - || fail "zig 压缩包 sha256 校验失败"
+	tar -xJf "$ZIG_TMP/zig.tar.xz" -C "$ZIG_TMP"
+	ZIG_BIN=$(find "$ZIG_TMP" -type f -name zig | head -n 1)
 	[ -n "$ZIG_BIN" ] || fail "解压后找不到 zig 可执行文件"
 	sudo install -m 0755 "$ZIG_BIN" /usr/local/bin/zig
-	rm -rf /tmp/zig.tar.xz "$(dirname "$ZIG_BIN")"
+	rm -rf "$ZIG_TMP"
 	log "zig 已安装：$(zig version)"
 fi
 
