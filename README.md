@@ -75,7 +75,7 @@ honk-core，不碰固件。工具链出问题时的迭代成本从两三小时�
 会清空 `build_dir`，错过就无法补做。它校验的是编译产物而非配置项，因为「配置里写了」
 不等于「产物里有」：`DEBUG_INFO_REDUCED` 为 `y` 时会静默压制 BTF 生成。
 
-最近一次结果（run `47611658372`，0 阻断 28 通过）：
+最近一次结果（run `48328163317`，0 阻断 0 告警 29 通过）：
 
 | 检查项 | 结果 |
 |---|---|
@@ -102,10 +102,11 @@ nightly 工具链编译，两者互补而非重复。
 | 首次成功构建 | run `46898771356`，冷缓存 2h38m51s |
 | 缓存命中重建 | run `47604713057`，31m21s |
 | 剔 wifi 固件后 | run `47611658372`，34m29s |
-| 产物 | `sysupgrade.bin` 29.78 MiB / `factory.ubi` 31.12 MiB |
+| honk-core 改源码编译 | run `48328163317`，1h10m18s（其中编译 59m06s） |
+| 产物 | `sysupgrade.bin` 30.15 MiB / `factory.ubi` 31.50 MiB |
 | 包数量 | 236 |
-| honk | `2026.12.01~8b0687b-r1` |
-| luci-app-daeuniverse | `2.0.0-r4` |
+| honk | `2026.12.08~75ce112-r1`（与 pin 的源码版本一致） |
+| luci-app-daeuniverse | `2.0.0-r7` |
 | 内核 | 6.18.55-r1（`kmod-veth` / `kmod-nft-queue` / `kmod-sched-bpf` 同版本对齐） |
 
 构建期有两条告警，均为预期内：
