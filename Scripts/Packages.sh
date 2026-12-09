@@ -61,22 +61,21 @@ UPDATE_PACKAGE() {
 # 上游 daeuniverse/honk 只发预编译二进制，没有 OpenWrt 配方；这里用 QiuSimons 维护的
 # 包集合（honk 核心 + luci-app-daeuniverse 界面），跟随 master 最新版。
 #
-# 要处理两个点，否则在 CI 上一定编不过：
+# honk-core 由 CI 现场从源码编译，不再塞预编译二进制。上游 build_honk_core.sh 自
+# 2026-12-08（08d2acc "validate cached core artifacts and version metadata"）起，要求
+# files/honk-core.bin.stamp 内的 source_url / revision / recipe 哈希与当前 Makefile
+# 完全一致，否则判为 stale 并真的去编 Rust；脚本只检查 cargo / zig / bpf-linker 在
+# 不在 PATH，缺了直接退出，不会自己装。而官方 release 最新只到 v0.1.0-beta.7
+# （11-25），包集合已 pin 到 12-08 的 revision，不存在匹配的预编译产物。
+# 工具链由 Scripts/Prepare-honk-toolchain.sh 在 Compile Firmware 之前装好。
 #
-# 1) 上游 honk/Makefile 会调 build_honk_core.sh，用 cargo + zig + bpf-linker 从源码编
-#    Rust。runner 上没有这套工具链。好在脚本带 --if-needed：只要 files/honk-core.bin
-#    存在、且没有同名 .stamp 文件，它就把该文件当作 prebuilt 直接 exit 0。所以这里
-#    从官方 release 下一个 aarch64 musl 二进制塞进去，完全不碰 Rust 工具链。
+# 仍需处理一点：build_honk_core.sh 的 case 只认 x86_64 / aarch64 / aarch64_generic /
+# aarch64-unknown-linux-musl，而本 target 的 $(ARCH) 是 aarch64_cortex-a53，会直接报
+# "unsupported arch" 退出。故把 Makefile 里的 $(ARCH) 改成 aarch64。
 #
-# 2) 脚本的 case 只认 x86_64 / aarch64 / aarch64_generic /
-#    aarch64-unknown-linux-musl，而本 target 的 $(ARCH) 是 aarch64_cortex-a53，
-#    会直接报 "unsupported arch" 退出。故把 Makefile 里的 $(ARCH) 改成 aarch64。
-#
-# 变体选 native-api（约 11 MB）：LuCI 的 doona / zashboard 两个面板都走 native_api
-# （见 /etc/daeuniverse/honk/config.d/api.dae），不需要 clash-api 多出的那 4 MB。
-HONK_RELEASE_TAG="v0.1.0-beta.7"
-HONK_CORE_ASSET="honk-core-${HONK_RELEASE_TAG}-aarch64-unknown-linux-musl-native-api.tar.gz"
-HONK_CORE_URL="https://github.com/daeuniverse/honk/releases/download/${HONK_RELEASE_TAG}/${HONK_CORE_ASSET}"
+# 变体在 build_honk_core.sh 里固定为 native-api（--features ebpf,rprx,clash-api,
+# native-api,jemalloc）：LuCI 的 doona / zashboard 两个面板都走 native_api
+# （见 /etc/daeuniverse/honk/config.d/api.dae），无需额外开 clash-api。
 
 echo ""
 echo "Cloning: https://github.com/QiuSimons/luci-app-honk.git (branch: master)"
@@ -102,19 +101,14 @@ fi
 rm -rf ./honk-src
 echo "Copied packages: honk, $LUCI_PKG"
 
-# 2. 预置 honk-core 二进制，绕开 Rust 工具链
-mkdir -p ./honk/files
-echo "Downloading: $HONK_CORE_URL"
-curl -fsSL --retry 3 --retry-delay 3 -o /tmp/honk-core.tar.gz "$HONK_CORE_URL"
-mkdir -p /tmp/honk-core-x
-tar -xzf /tmp/honk-core.tar.gz -C /tmp/honk-core-x
-HONK_BIN=$(find /tmp/honk-core-x -maxdepth 2 -type f -name honk-core | head -n 1)
-[ -n "$HONK_BIN" ] || { echo "ERROR: tar 包里找不到 honk-core"; exit 1; }
-cp -f "$HONK_BIN" ./honk/files/honk-core.bin
-chmod +x ./honk/files/honk-core.bin
-rm -rf /tmp/honk-core.tar.gz /tmp/honk-core-x
-HONK_SHA=$( (sha256sum ./honk/files/honk-core.bin 2>/dev/null || shasum -a 256 ./honk/files/honk-core.bin) | cut -d' ' -f1)
-echo "honk-core: $(ls -lh ./honk/files/honk-core.bin | awk '{print $5}') sha256=${HONK_SHA}"
+# 2. honk-core 由 honk/Makefile 的 Build/Compile 调 build_honk_core.sh 现场编译。
+#    这里不再预置 files/honk-core.bin —— 上游会校验 .stamp 里的 revision 与工具链
+#    哈希，塞入的预编译二进制只会被判为 stale 后白编一次 Rust。
+ls -1 ./honk/Makefile ./honk/build_honk_core.sh ./honk/honk_toolchain.sh >/dev/null || {
+	echo "ERROR: honk 包目录缺少编译脚本，上游结构可能又变了"
+	exit 1
+}
+echo "honk-core will be built from source by build_honk_core.sh"
 
 # 3. $(ARCH)=aarch64_cortex-a53 不在 build_honk_core.sh 的白名单里，改成 aarch64。
 #    上游一旦改写法，这里会明确失败而不是静默降级。

@@ -101,7 +101,15 @@ print(e["shasum"])
 	tar -xJf "$ZIG_TMP/zig.tar.xz" -C "$ZIG_TMP"
 	ZIG_BIN=$(find "$ZIG_TMP" -type f -name zig | head -n 1)
 	[ -n "$ZIG_BIN" ] || fail "解压后找不到 zig 可执行文件"
-	sudo install -m 0755 "$ZIG_BIN" /usr/local/bin/zig
+	# zig 不能单独拷一个二进制出去：它靠自身路径定位同目录的 lib/（std、libc、
+	# compiler_rt 等）。只拷 zig 会让 `zig cc` 报
+	# "unable to find zig installation directory from executable path"。
+	# 故整目录装到 /opt，再用软链暴露到 PATH。
+	ZIG_DIR=$(dirname "$ZIG_BIN")
+	[ -d "$ZIG_DIR/lib" ] || fail "zig 解压目录缺少 lib/，产物结构异常"
+	sudo rm -rf /opt/zig
+	sudo mv "$ZIG_DIR" /opt/zig
+	sudo ln -sf /opt/zig/zig /usr/local/bin/zig
 	rm -rf "$ZIG_TMP"
 	log "zig 已安装：$(zig version)"
 fi
@@ -148,6 +156,12 @@ for t in cargo rustup zig bpf-linker; do
 	command -v "$t" >/dev/null 2>&1 || MISSING="$MISSING $t"
 done
 [ -z "$MISSING" ] || fail "工具链仍缺:$MISSING"
+
+# cargo-zigbuild 会调 `zig cc -v` 收集编译参数，zig 装不完整时会在那里才报错
+# （报错信息很绕）。这里提前验证一次，失败直接指向真正的原因。
+if ! zig cc -target x86_64-linux-musl -E -x c /dev/null -v >/dev/null 2>&1; then
+	fail "zig cc 无法正常工作（cargo-zigbuild 依赖它）—— 多半是 zig 安装目录不完整"
+fi
 
 log "全部就绪：cargo / rustup / zig $(zig version) / bpf-linker"
 log "（cargo-zigbuild 由 build_honk_core.sh 按需自行安装）"

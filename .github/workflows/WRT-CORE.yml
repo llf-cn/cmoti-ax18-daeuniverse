@@ -162,6 +162,14 @@ jobs:
           cd ./wrt/
           make download -j$(nproc)
 
+      # 必须在 Compile Firmware 之前：honk/Makefile 的 Build/Compile 会调
+      # build_honk_core.sh 真编 Rust，缺 zig / bpf-linker 会直接失败退出。
+      - name: Prepare honk Toolchain
+        if: ${{ env.WRT_TEST != 'true' }}
+        run: |
+          cd ./wrt/package/
+          bash "$GITHUB_WORKSPACE/Scripts/Prepare-honk-toolchain.sh" ./honk
+
       - name: Compile Firmware
         if: ${{ env.WRT_TEST != 'true' }}
         run: |
