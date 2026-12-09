@@ -29,16 +29,42 @@ cmiot-ax18 自用固件 —— honk 版
 
 ### 空间账
 
-honk-core 是 27 MB 的静态链接二进制，压缩进 squashfs 后占约 11 MB。rom 卷会因此变大，
+honk-core 是 28 MB 的静态链接二进制，压缩进 squashfs 后占约 11 MB。rom 卷会因此变大，
 rootfs_data（overlay）相应变小，属正常现象。刷机时用 `sysupgrade -n` 可连带清掉
 overlay 里的旧 OpenClash / Tailscale 残留。
+
+## honk-core 的编译方式
+
+早期版本从 daeuniverse/honk 的 release 下载预编译二进制放进 `honk/files/`，让
+`build_honk_core.sh` 的 `--if-needed` 直接 `exit 0`。这条路在 2026-12-08 断了：
+
+```
+08d2acc  fix(build): validate cached core artifacts and version metadata
+```
+
+之后脚本要求 `honk-core.bin.stamp` 里的 `source_url` / `revision` / `recipe` 哈希与
+当前 Makefile 完全一致，否则判为 stale 并真的去编 Rust。而官方 release 最新只到
+`v0.1.0-beta.7`（11-25），包集合已 pin 到 12-08 的 `75ce112`，不存在匹配的预编译
+产物。故改为 CI 内源码编译，实测：
+
+| 项 | 耗时 |
+|---|---|
+| 工具链准备（apt + zig + bpf-linker） | 约 2 分钟 |
+| eBPF 对象（nightly + `-Zbuild-std`） | 约 50 秒 |
+| honk-core（`cargo zigbuild` 交叉编译 aarch64 musl） | 约 9 分钟 |
+| 产物 | 28 MB，aarch64 静态链接 stripped |
+| 二次运行 | `--if-needed` 命中 stamp，输出 `honk is up to date` |
+
+`.github/workflows/HONK-CORE.yml` 是这条链路的独立试验台：手工触发，只编
+honk-core，不碰固件。工具链出问题时的迭代成本从两三小时降到十分钟以内。
 
 ## 构建说明
 
 - `Config/IPQ60XX-AX18-HONK.txt`：目标配置，叠加 `Config/GENERAL.txt`
-- `Scripts/Packages.sh`：拉取 honk + luci-app-daeuniverse 两个包。上游配方会调
-  cargo/zig 从源码编 Rust，CI 上没有这套工具链，故这里预置官方 release 的
-  aarch64 二进制（`honk/files/honk-core.bin`），让 `--if-needed` 走 prebuilt 分支
+- `Scripts/Packages.sh`：拉取 honk + luci-app-daeuniverse 两个包，并修正
+  `build_honk_core.sh` 的 arch 白名单（`aarch64_cortex-a53` → `aarch64`）
+- `Scripts/Prepare-honk-toolchain.sh`：装 zig / bpf-linker / cmake / libclang，
+  供 `build_honk_core.sh` 现场编译 honk-core（原因见下节）
 - `Scripts/Handles.sh`：剔除 ath11k / wpad / 存储类默认包
 - `Scripts/Verify-eBPF.sh`：编译后自检，见下节
 - 触发：Actions → QCA-ALL → Run workflow，`TEST=true` 只出配置，`false` 出固件
@@ -59,15 +85,15 @@ overlay 里的旧 OpenClash / Tailscale 残留。
 | `vmlinux` | `.BTF` 段 3,851,255 字节 |
 | `arch/arm64/boot/Image` | 含 BTF magic，`ver=1 hdr_len=24`（offset 13,893,632） |
 | 内核模块 | 914 个 `.ko` 抽样 10 个，全部带 `.BTF` |
-| `honk-core.bin` | aarch64、**静态链接**、27M，无运行时 so 依赖 |
+| `honk-core.bin` | aarch64、**静态链接**、28M，无运行时 so 依赖 |
 
 `Image` 那一行是最硬的证据：真正进固件的是这个 raw binary，`vmlinux` 有 `.BTF`
 不代表 `Image` 里有，所以直接搜 BTF 头 magic `0xeb9f` 才算数。
 
 脚本另有一项**编译期工具链冒烟**（第 7 节，非阻断）：用 clang 出 LLVM IR → `opt`
-优化 → `llvm-dis` 回读 → `llc` 出 `bpfel` 目标码 → `llvm-strip` 去调试信息。它与
-出货固件无关（honk-core 用官方预编译二进制），只回答「若改成源码编译 honk-core，
-这台构建机能否产出 BPF 目标文件」。
+优化 → `llvm-dis` 回读 → `llc` 出 `bpfel` 目标码 → `llvm-strip` 去调试信息。它验证
+的是构建机能否产出 BPF 目标文件；honk 的 eBPF 对象实际由 `build_honk_core.sh` 用
+nightly 工具链编译，两者互补而非重复。
 
 ## 构建记录
 
