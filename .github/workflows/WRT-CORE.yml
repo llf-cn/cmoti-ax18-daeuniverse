@@ -212,6 +212,9 @@ jobs:
           fi
 
       - name: Release Firmware
+        # TEST=true 只用于验证配置，不产出固件，也不该占用一个 release：
+        # 否则发布列表里会混进只含 Config-*.txt 的空发布。
+        if: ${{ env.WRT_TEST != 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.WRT_CONFIG }}-${{ env.WRT_DATE }}

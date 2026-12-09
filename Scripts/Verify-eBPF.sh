@@ -305,6 +305,66 @@ fi
 log ""
 
 # ------------------------------------------------------------------
+# 7. 编译期 BPF 工具链（可选，非阻断）
+#
+# 本固件的 honk-core 用官方预编译二进制，不编译 eBPF 对象，所以这一项与
+# 出货固件无关。它回答的是另一个问题：若将来改为从源码编译 honk-core
+# （cargo + bpf-linker），这台构建机有没有能力产出 BPF 目标文件。
+#
+# 冒烟流程照搬 OpenWrt CI 的做法：clang 出 LLVM IR → opt 优化 → llvm-dis
+# 回读 → llc 出 bpfel 目标码 → llvm-strip 去调试信息。任一步失败即说明
+# 工具链不完整，比等到真正编译 honk 时才发现要省事得多。
+# ------------------------------------------------------------------
+log "---- 7. 编译期 BPF 工具链（可选） ----"
+
+LLVM_PREFIX=""
+command -v llvm-config >/dev/null 2>&1 && LLVM_PREFIX=$(llvm-config --prefix 2>/dev/null)
+
+# 优先 PATH，其次 llvm-config 给出的前缀
+resolve_tool() {
+	if command -v "$1" >/dev/null 2>&1; then
+		command -v "$1"
+	elif [ -n "$LLVM_PREFIX" ] && [ -x "$LLVM_PREFIX/bin/$1" ]; then
+		printf '%s/bin/%s\n' "$LLVM_PREFIX" "$1"
+	fi
+}
+
+MISSING=""
+for t in clang opt llc llvm-dis llvm-strip; do
+	[ -n "$(resolve_tool "$t")" ] || MISSING="$MISSING $t"
+done
+
+if [ -n "$MISSING" ]; then
+	wr "编译机缺少 BPF 工具链：${MISSING# }（不影响本固件，honk-core 用预编译二进制）"
+else
+	CLANG=$(resolve_tool clang)
+	OPT=$(resolve_tool opt)
+	LLC=$(resolve_tool llc)
+	LLVM_DIS=$(resolve_tool llvm-dis)
+	LLVM_STRIP=$(resolve_tool llvm-strip)
+
+	BPF_TMP=$(mktemp -d)
+	printf 'int wrt_bpf_smoke(void) { return 0; }\n' >"$BPF_TMP/smoke.c"
+	if "$CLANG" --target=bpfel -O2 -emit-llvm -c "$BPF_TMP/smoke.c" \
+			-o "$BPF_TMP/smoke.bc" 2>"$BPF_TMP/err" &&
+		"$OPT" -O2 -mtriple=bpfel <"$BPF_TMP/smoke.bc" >"$BPF_TMP/smoke.opt" 2>>"$BPF_TMP/err" &&
+		"$LLVM_DIS" <"$BPF_TMP/smoke.opt" >"$BPF_TMP/smoke.S" 2>>"$BPF_TMP/err" &&
+		"$LLC" -march=bpfel -mcpu=v3 -filetype=obj -o "$BPF_TMP/smoke.o" \
+			<"$BPF_TMP/smoke.S" 2>>"$BPF_TMP/err" &&
+		"$LLVM_STRIP" --strip-debug "$BPF_TMP/smoke.o" 2>>"$BPF_TMP/err"; then
+		BPF_SIZE=$(stat -c%s "$BPF_TMP/smoke.o" 2>/dev/null ||
+			stat -f%z "$BPF_TMP/smoke.o" 2>/dev/null || echo "?")
+		CLANG_VER=$("$CLANG" --version 2>/dev/null | head -n 1)
+		ok "BPF 工具链可用，冒烟产出 smoke.o ${BPF_SIZE} 字节（${CLANG_VER}）"
+	else
+		wr "BPF 冒烟编译失败：$(head -n 2 "$BPF_TMP/err" 2>/dev/null | tr '\n' ' ')"
+	fi
+	rm -rf "$BPF_TMP"
+fi
+
+log ""
+
+# ------------------------------------------------------------------
 # 摘要
 # ------------------------------------------------------------------
 log "=============================================================="

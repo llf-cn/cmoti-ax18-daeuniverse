@@ -64,6 +64,11 @@ overlay 里的旧 OpenClash / Tailscale 残留。
 `Image` 那一行是最硬的证据：真正进固件的是这个 raw binary，`vmlinux` 有 `.BTF`
 不代表 `Image` 里有，所以直接搜 BTF 头 magic `0xeb9f` 才算数。
 
+脚本另有一项**编译期工具链冒烟**（第 7 节，非阻断）：用 clang 出 LLVM IR → `opt`
+优化 → `llvm-dis` 回读 → `llc` 出 `bpfel` 目标码 → `llvm-strip` 去调试信息。它与
+出货固件无关（honk-core 用官方预编译二进制），只回答「若改成源码编译 honk-core，
+这台构建机能否产出 BPF 目标文件」。
+
 ## 构建记录
 
 | 项 | 值 |
