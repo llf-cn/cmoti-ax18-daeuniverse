@@ -1,0 +1,78 @@
+name: HONK-CORE
+
+# 单独验证 honk-core 的源码编译链路：拉上游包集合 → 装 Rust/zig/bpf-linker
+# → 跑上游的 build_honk_core.sh。与固件编译解耦，手工触发，用于在改动主流程
+# 之前以最小代价确认工具链可用。
+#
+# 上游自 2026-12 起不再接受「有文件就当预编译」，必须匹配 .stamp 里的 revision
+# 与工具链哈希，因此固件仓必须能真的编出 honk-core。这个工作流就是那一步的
+# 独立试验台。
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_artifact:
+        description: 上传编译产物（约 11 MB）
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    name: honk-core 源码编译
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Clone honk packages
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --single-branch --branch master \
+            https://github.com/QiuSimons/luci-app-honk.git /tmp/honk-pkg
+          echo "upstream: $(git -C /tmp/honk-pkg log -1 --format='%h %ci %s')"
+          rm -rf ./honk
+          cp -rf /tmp/honk-pkg/honk ./honk
+          grep -nE 'PKG_VERSION|HONK_SRC_VERSION' ./honk/Makefile
+
+      - name: Prepare toolchain
+        run: |
+          set -euo pipefail
+          chmod +x Scripts/Prepare-honk-toolchain.sh
+          ./Scripts/Prepare-honk-toolchain.sh ./honk
+
+      - name: Build honk-core
+        run: |
+          set -euo pipefail
+          cd honk
+          time bash build_honk_core.sh --if-needed aarch64 files/honk-core.bin
+
+      - name: Verify result
+        run: |
+          set -euo pipefail
+          ls -lh honk/files/honk-core.bin
+          file -b honk/files/honk-core.bin
+          echo "=== stamp ==="
+          cat honk/files/honk-core.bin.stamp
+          echo "=== 静态链接与架构自检 ==="
+          desc="$(file -b honk/files/honk-core.bin)"
+          case "$desc" in
+            *dynamically\ linked*|*interpreter*) echo "FAIL: 非静态链接"; exit 1 ;;
+            *statically\ linked*) ;;
+            *) echo "FAIL: 不是静态链接 ELF"; exit 1 ;;
+          esac
+          case "$desc" in
+            *"ARM aarch64"*) echo "OK: aarch64 静态可执行" ;;
+            *) echo "FAIL: 架构不是 aarch64"; exit 1 ;;
+          esac
+          echo "=== 幂等性：再跑一次应直接复用 ==="
+          cd honk && bash build_honk_core.sh --if-needed aarch64 files/honk-core.bin
+
+      - name: Upload artifact
+        if: inputs.upload_artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: honk-core-aarch64
+          path: honk/files/honk-core.bin
+          compression-level: 0
